@@ -6,31 +6,35 @@ Ideal for high-density competitive exams (**UPSC**, **USMLE/NEET-PG**, **Law**, 
 
 ---
 
-## 🎯 Quantitative Rating Matrix
+## 🎯 How ratings are capped
 
-Recall Raters enforces a strict, objective, latency-based rating framework:
+The clock runs from the moment the **question appears** until you **reveal the answer**. Because that includes
+reading time, every card gets a **reading allowance** (words on the question × `0.2 s`, ≈ 300 wpm for familiar
+cards) on top of a recall budget:
 
-| Rating | Time Threshold | Allowed Action | Behavioral Meaning |
-| :---: | :---: | :--- | :--- |
-| **`Easy`** | **0.0s – 2.0s** | All buttons active (**Easy**, **Good**, **Hard**, **Again**) | Instant, reflex-level recall. |
-| **`Good`** | **2.0s – 5.0s** | **Good**, **Hard**, **Again** (**Easy** disabled) | Smooth, confident recall without hesitation. |
-| **`Hard`** | **5.0s – 10.0s** | **Hard**, **Again** (**Easy** & **Good** disabled) | Correct recall, but required noticeable effort/strain. |
-| **`Again`** | **> 10.0s** | **Again** only (All other buttons disabled) | **Fail.** Memory trace is too slow for exam speed. |
+| Rating | Allowed while recall latency ≤ | 8-word card | 24-word card |
+| :---: | :--- | :---: | :---: |
+| **Easy** | reading + 1.5 s | 3.1 s | 6.3 s |
+| **Good** | reading + 4 s | 5.6 s | 8.8 s |
+| **Hard** | reading + 8 s | 9.6 s | 12.8 s |
+| **Again** | anything slower | — | — |
 
-```
- 0s ------------ 2s ------------ 5s ------------ 10s ------------>
-[     EASY      ][     GOOD     ][     HARD     ][    AGAIN    ]
-    (< 2s)          (2s - 5s)       (5s - 10s)       (> 10s or Wrong)
-```
+**Instant reveal:** revealing faster than 40% of the reading allowance means the question wasn't read, so the
+answer was only *recognised* — the rating is capped at **Hard**.
 
 ---
 
 ## ✨ Features
 
-- **Live UI Button Disabling:** Buttons in Anki's Reviewer bottom webview automatically gray out and disable interaction in real-time as the timer progresses.
-- **Backend Anti-Cheat Enforcement:** Prevents bypassing rules using keyboard shortcuts (`1`, `2`, `3`, `4`, `Space`). Any rating higher than the allowed time threshold is automatically demoted.
-- **Fully Configurable:** Easily tweak time limits (`easy_max_seconds`, `good_max_seconds`, `hard_max_seconds`) from Anki's standard **Add-on Configuration** dialog.
-- **Anki 2.1+ & FSRS Compatible:** Built using native Anki Python `gui_hooks` and compatible with both classic SM-2 and modern FSRS schedulers.
+- **Enforced from day one, recorded in parallel.** `enforce` (default) greys out too-slow ratings and caps the
+  rest; every review's timing is logged either way, so calibration data builds up while enforcing. `record`
+  mode blocks nothing (useful for trying it out).
+- **Honest ratings without dead keys.** In `enforce` mode any too-high rating — mouse, `1`–`4` or `Space` — is
+  **demoted** to the highest allowed one, with a tooltip like *"Capped to Hard: recall took 14.2s"*.
+- **Calibration from your own data.** After 50 recalled reviews, **Tools → Recall Raters Settings…** suggests
+  recall budgets (25th / 60th / 90th percentile of your recall time beyond reading) with one click to apply.
+- **Tamper-resistant clock.** Editing a card mid-review or re-showing the answer doesn't reset or extend the timer.
+- **FSRS & SM-2 compatible**, built on native `gui_hooks`.
 
 ---
 
@@ -60,21 +64,20 @@ Recall Raters enforces a strict, objective, latency-based rating framework:
 
 ## ⚙️ Configuration
 
-To adjust time thresholds:
-1. In Anki, go to **Tools** ➔ **Add-ons**.
-2. Select **Recall Raters - Timer-Based Ease Disabler**.
-3. Click **Config** at the bottom right.
-4. Edit the JSON values as needed and click **OK**:
+Use **Tools → Recall Raters Settings…** (or Tools → Add-ons → Config). Defaults:
 
 ```json
 {
-  "easy_max_seconds": 2.0,
-  "good_max_seconds": 5.0,
-  "hard_max_seconds": 10.0,
-  "enable_visual_disabling": true,
-  "enable_backend_enforcement": true
+  "mode": "enforce",
+  "reading_seconds_per_word": 0.2,
+  "easy_recall_seconds": 1.5,
+  "good_recall_seconds": 4.0,
+  "hard_recall_seconds": 8.0,
+  "instant_reveal_fraction": 0.4
 }
 ```
+
+Timings are logged to `user_files/latency_log.jsonl` in the add-on folder; Anki keeps `user_files/` across updates.
 
 ---
 
@@ -100,7 +103,7 @@ python3 scripts/build_addon.py --install --no-kill
 python3 scripts/build_addon.py --install-dir "/Users/nikhil/Library/Application Support/Anki2/addons21"
 ```
 
-The compiled package will be saved in `dist/recall_raters.ankiaddon`, and `--install` / `--install-dir` will automatically copy the add-on files to your Anki `addons21` directory.
+The compiled package will be saved in `dist/recall_raters.ankiaddon`, and `--install` / `--install-dir` will automatically copy the add-on files to your Anki `addons21` directory. Your saved settings (`meta.json`) and timing log (`user_files/`) are preserved across reinstalls.
 
 ---
 
@@ -113,7 +116,7 @@ The repository includes pre-configured GitHub Actions workflows:
     - `ANKIWEB_PASSWORD`: Your AnkiWeb account password.
   - **Optional Variables / Secrets**:
     - `ANKIWEB_ADDON_ID`: The numeric code assigned by AnkiWeb after the first upload (set this to update the existing add-on instead of creating a duplicate).
-- **`lint.yml`**: Runs `flake8` static code analysis to enforce clean Python syntax.
+- **`lint.yml`**: Runs `flake8` static analysis and the unit tests for the timing rules (`python -m unittest discover tests`).
 
 ---
 

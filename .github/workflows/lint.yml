@@ -38,3 +38,7 @@ jobs:
           flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
           # Exit-zero treats all errors as warnings (max line length 120)
           flake8 . --count --exit-zero --max-complexity=10 --max-line-length=120 --statistics
+
+      # Step 5: Unit-test the pure timing rules (logic.py needs no Anki install)
+      - name: Unit tests
+        run: python -m unittest discover tests -v

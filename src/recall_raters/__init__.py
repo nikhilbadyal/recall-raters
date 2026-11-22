@@ -1,517 +1,306 @@
-# Import standard Python time module to measure exact review latency in wall-clock seconds
+"""
+Recall Raters — time-capped ratings for honest Anki reviews.
+
+How it works (rules live in logic.py so they can be unit-tested without Anki):
+- The clock starts when a card's question appears and stops when the answer is revealed ("recall latency").
+- Each card gets a reading allowance (question words x seconds-per-word) on top of per-rating recall budgets,
+  so long cards aren't penalised for needing to be read.
+- mode "enforce" (default): too-slow ratings are greyed out and any higher rating (mouse, 1-4 keys, Space) is
+  demoted to the highest allowed one, with a tooltip saying why. mode "record": nothing is blocked.
+  Every review's latency is logged in both modes, so budgets can be calibrated from real data meanwhile.
+"""
+import json
+import os
 import time
 
-# Import main Anki GUI application window object
-from aqt import mw
+from aqt import gui_hooks, mw
+from aqt.utils import tooltip
 
-# Import Anki GUI hook manager to subscribe to reviewer events
-from aqt import gui_hooks
+from . import logic
 
-# Global variable storing the system epoch timestamp when the current card question appeared
-card_start_time = 0.0
+ADDON_DIR = os.path.dirname(__file__)
+# Anki preserves an add-on's user_files/ folder across updates, so the calibration log survives reinstalls.
+LOG_PATH = os.path.join(ADDON_DIR, "user_files", "latency_log.jsonl")
 
-# Global variable storing the epoch timestamp when the user clicked 'Show Answer'
-answer_reveal_time = 0.0
+# Timing state for the card currently on screen.
+_card_id = None    # card being timed; reset after it is answered so learning-step re-shows are timed afresh
+_start = 0.0       # when its question first appeared
+_reveal = None     # when its answer was first revealed
+_limits = None     # logic.limits_for() result for this card
+_words = 0         # words on its question side (logged for calibration)
+
 
 def get_config():
-    """
-    Retrieves user configuration from Anki's Add-on manager with fail-safe defaults.
-    Ensures the add-on never crashes if user config keys are missing or malformed.
-    """
-    # Fetch configuration dictionary from Anki addon manager using current module name
-    config = mw.addonManager.getConfig(__name__) if mw and mw.addonManager else {}
-    
-    # Return dictionary merged with robust fallback default threshold values
-    return {
-        # Maximum seconds allowed to select 'Easy' (Default: 2s)
-        "easy_max_seconds": int(config.get("easy_max_seconds", 2)) if config else 2,
-        # Maximum seconds allowed to select 'Good' (Default: 5s)
-        "good_max_seconds": int(config.get("good_max_seconds", 5)) if config else 5,
-        # Maximum seconds allowed to select 'Hard' (Default: 10s)
-        "hard_max_seconds": int(config.get("hard_max_seconds", 10)) if config else 10,
-        # Whether to enable real-time JavaScript visual button disabling in bottom webview
-        "enable_visual_disabling": bool(config.get("enable_visual_disabling", True)) if config else True,
-        # Whether to enforce backend time caps on rating shortcut keypresses
-        "enable_backend_enforcement": bool(config.get("enable_backend_enforcement", True)) if config else True,
-    }
+    """Merged, type-safe config (logic.merge_config never raises on bad values)."""
+    raw = mw.addonManager.getConfig(__name__) if mw and mw.addonManager else {}
+    return logic.merge_config(raw)
+
+
+def _latency():
+    """Recall latency in seconds: until reveal if revealed, otherwise until now."""
+    end = _reveal if _reveal is not None else time.time()
+    return max(0.0, end - _start)
+
+
+# ---- JavaScript (runs in the reviewer's bottom bar) ---------------------------------------------------------
+
+# One badge renderer shared by the question and answer phases. Values arrive as a JSON object `RR`.
+BADGE_JS = """
+function rrBadge(elapsed, RR) {
+  var badge = document.getElementById("recall-raters-timer-badge");
+  if (!badge) {
+    badge = document.createElement("div");
+    badge.id = "recall-raters-timer-badge";
+    badge.style.cssText = "display:inline-flex;align-items:center;gap:6px;padding:3px 10px;margin:6px auto 2px;"
+      + "font:500 12px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#a1a1aa;"
+      + "background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:12px;user-select:none;";
+    var host = document.querySelector("#middle") || document.querySelector(".stat") || document.body;
+    host.appendChild(badge);
+  }
+  var label = elapsed <= RR.easy ? "Easy" : elapsed <= RR.good ? "Good" : elapsed <= RR.hard ? "Hard" : "Again";
+  var text = elapsed.toFixed(1) + "s · " + label + " (read " + RR.reading.toFixed(1) + "s)";
+  if (RR.mode === "record") text += " · recording";
+  badge.textContent = text;
+  badge.style.color = label === "Again" ? "#f87171" : "#a1a1aa";
+}
+"""
+
+QUESTION_JS = BADGE_JS + """
+(function () {
+  var RR = __RR__;
+  if (window.recallRatersTimer) clearInterval(window.recallRatersTimer);
+  // Start is passed from Python so a re-render (e.g. after editing the card) continues the same clock.
+  var startMs = Date.now() - RR.elapsedMs;
+  function tick() { rrBadge((Date.now() - startMs) / 1000, RR); }
+  tick();
+  window.recallRatersTimer = setInterval(tick, 100);
+})();
+"""
+
+ANSWER_JS = BADGE_JS + """
+(function () {
+  var RR = __RR__;
+  if (window.recallRatersTimer) { clearInterval(window.recallRatersTimer); window.recallRatersTimer = null; }
+  rrBadge(RR.latency, RR);
+  if (RR.mode !== "enforce") return;
+
+  function queryAllDeep(selector, root) {
+    root = root || document;
+    var found = Array.from(root.querySelectorAll(selector));
+    Array.from(root.querySelectorAll("*")).forEach(function (n) {
+      if (n.shadowRoot) found = found.concat(queryAllDeep(selector, n.shadowRoot));
+    });
+    return found;
+  }
+  function findButtons() {
+    var r = {};
+    queryAllDeep("button, .ansbtn, [role='button'], a.btn, [data-ease]").forEach(function (el) {
+      var ease = el.getAttribute("data-ease") || el.id || "";
+      var text = (el.innerText || el.textContent || "").trim().toLowerCase();
+      if (!r[1] && (ease === "1" || ease === "ease1" || text.indexOf("again") >= 0)) r[1] = el;
+      if (!r[2] && (ease === "2" || ease === "ease2" || text.indexOf("hard") >= 0)) r[2] = el;
+      if (!r[3] && (ease === "3" || ease === "ease3" || text.indexOf("good") >= 0)) r[3] = el;
+      if (!r[4] && (ease === "4" || ease === "ease4" || text.indexOf("easy") >= 0)) r[4] = el;
+    });
+    return r;
+  }
+  function disable(btn) {
+    btn.disabled = true;
+    btn.setAttribute("data-recall-raters-disabled", "true");
+    ["click", "mousedown", "pointerdown"].forEach(function (evt) {
+      btn.addEventListener(evt, function (e) { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+    });
+    btn.style.setProperty("opacity", "0.15", "important");
+    btn.style.setProperty("filter", "grayscale(100%)", "important");
+    btn.style.setProperty("pointer-events", "none", "important");
+    btn.style.setProperty("cursor", "not-allowed", "important");
+  }
+  var btns = findButtons();
+  for (var ease = RR.allowed + 1; ease <= 4; ease++) if (btns[ease]) disable(btns[ease]);
+})();
+"""
+
+
+def _eval_bottom(js):
+    """Run JS in the reviewer's bottom bar (the only place the badge and rating buttons live)."""
+    if mw and getattr(mw, "bottomWeb", None):
+        mw.bottomWeb.eval(js)
+
+
+def _payload(cfg, **extra):
+    data = dict(_limits or {}, mode=cfg["mode"])
+    data.update(extra)
+    return json.dumps(data)
+
+
+# ---- Reviewer hooks ------------------------------------------------------------------------------------------
 
 def on_show_question(card):
-    """
-    Hook handler triggered when Anki renders a new card question.
-    Records the precise start timestamp and starts the live ticking timer on the Question View screen.
-    """
-    global card_start_time, answer_reveal_time
-    # Capture current Unix timestamp in seconds with millisecond precision
-    card_start_time = time.time()
-    answer_reveal_time = 0.0
+    """Start (or, for the same unanswered card, continue) the clock and show the live badge."""
+    global _card_id, _start, _reveal, _limits, _words
+    cfg = get_config()
+    if card.id != _card_id:
+        # A new card (or a learning-step re-show after answering): fresh clock. Re-renders of the same
+        # unanswered card — e.g. after editing it mid-review — keep the original start, so editing can't
+        # be used to reset the timer.
+        _card_id, _start, _reveal = card.id, time.time(), None
+        _words = logic.count_words(card.question())
+        _limits = logic.limits_for(_words, cfg)
+    elapsed_ms = int((time.time() - _start) * 1000)
+    _eval_bottom(QUESTION_JS.replace("__RR__", _payload(cfg, elapsedMs=elapsed_ms)))
 
-    # Retrieve configuration values for time thresholds and visual features
-    config = get_config()
-    
-    # If visual disabling feature is turned off in config, skip JS injection
-    if not config["enable_visual_disabling"]:
-        return
-
-    # Extract threshold limits from configuration
-    easy_limit = config["easy_max_seconds"]
-    good_limit = config["good_max_seconds"]
-    hard_limit = config["hard_max_seconds"]
-
-    # Construct JavaScript payload to run live timer on Question View screen
-    js_code = f"""
-    (function() {{
-        // Record precise timestamp when question view started in JS epoch milliseconds
-        window.cardStartTime = Date.now();
-
-        // Clear existing interval timer if running from previous card
-        if (window.recallRatersTimer) {{
-            clearInterval(window.recallRatersTimer);
-        }}
-
-        // Helper function to render a minimal, native-styled live timer badge
-        function renderCustomTimerBadge(elapsedSec, easyLimit, goodLimit, hardLimit) {{
-            var badge = document.getElementById("recall-raters-timer-badge");
-            if (!badge) {{
-                badge = document.createElement("div");
-                badge.id = "recall-raters-timer-badge";
-                badge.style.cssText = `
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    padding: 3px 10px;
-                    margin: 6px auto 2px auto;
-                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-                    font-size: 12px;
-                    font-weight: 500;
-                    color: #a1a1aa;
-                    background: rgba(255, 255, 255, 0.06);
-                    border: 1px solid rgba(255, 255, 255, 0.12);
-                    border-radius: 12px;
-                    user-select: none;
-                    vertical-align: middle;
-                `;
-                
-                // Locate container next to 'Show Answer' button or in middle/bottom bar
-                var targetContainer = document.querySelector("#middle") || document.querySelector(".stat") || document.body;
-                if (targetContainer) {{
-                    targetContainer.appendChild(badge);
-                }}
-            }}
-
-            var secs = Math.floor(elapsedSec);
-            
-            // Format subtle non-flashy text label matching native theme
-            if (elapsedSec <= {easy_limit}) {{
-                badge.textContent = secs + "s (Easy)";
-                badge.style.color = "#a1a1aa";
-            }} else if (elapsedSec <= {good_limit}) {{
-                badge.textContent = secs + "s (Good)";
-                badge.style.color = "#a1a1aa";
-            }} else if (elapsedSec <= {hard_limit}) {{
-                badge.textContent = secs + "s (Hard)";
-                badge.style.color = "#a1a1aa";
-            }} else {{
-                badge.textContent = secs + "s (Again)";
-                badge.style.color = "#f87171";
-            }}
-        }}
-
-        // Function to update Question screen live timer
-        function updateQuestionTimer() {{
-            var elapsedSec = (Date.now() - window.cardStartTime) / 1000;
-            renderCustomTimerBadge(elapsedSec, {easy_limit}, {good_limit}, {hard_limit});
-        }}
-
-        // Run immediate update pass when question appears
-        updateQuestionTimer();
-        
-        // Register repeating timer interval every 100 milliseconds for live ticking
-        window.recallRatersTimer = setInterval(updateQuestionTimer, 100);
-    }})();
-    """
-    # Clean up any lingering badge from top QA webview
-    cleanup_top_webview()
-    # Safely execute JavaScript strictly inside bottom bar webview
-    eval_in_bottom_bar(js_code)
-
-def cleanup_top_webview():
-    """
-    Removes any custom timer badge element from the top QA webview (mw.reviewer.web)
-    to ensure the badge never appears near the question text.
-    """
-    if mw and hasattr(mw, "reviewer") and mw.reviewer and hasattr(mw.reviewer, "web") and mw.reviewer.web:
-        mw.reviewer.web.eval("""
-            (function() {
-                var el = document.getElementById("recall-raters-timer-badge");
-                if (el) { el.remove(); }
-            })();
-        """)
-
-def eval_in_bottom_bar(js_code):
-    """
-    Executes JavaScript strictly inside the bottom bar webview (mw.bottomWeb),
-    ensuring elements (like the timer badge) render ONLY in the bottom toolbar container.
-    """
-    if not mw:
-        return
-
-    # 1. Evaluate on main bottomWeb (bottom bar webview in Anki Qt)
-    if hasattr(mw, "bottomWeb") and mw.bottomWeb:
-        mw.bottomWeb.eval(js_code)
-        return
-
-    # 2. Evaluate on reviewer.bottomWeb if present
-    if hasattr(mw, "reviewer") and mw.reviewer and hasattr(mw.reviewer, "bottomWeb") and mw.reviewer.bottomWeb:
-        mw.reviewer.bottomWeb.eval(js_code)
-        return
-
-    # 3. Evaluate on legacy reviewer.bottom_bar.web if present
-    if hasattr(mw, "reviewer") and mw.reviewer and hasattr(mw.reviewer, "bottom_bar") and mw.reviewer.bottom_bar:
-        if hasattr(mw.reviewer.bottom_bar, "web") and mw.reviewer.bottom_bar.web:
-            mw.reviewer.bottom_bar.web.eval(js_code)
-            return
 
 def on_show_answer(card):
-    """
-    Hook handler triggered when the user reveals the card answer.
-    Stops the live timer, freezes the recall latency badge, and locks allowed rating buttons.
-    """
-    # Only answer_reveal_time is reassigned here; card_start_time is read directly from module scope without global declaration
-    global answer_reveal_time
-    answer_reveal_time = time.time()
-    
-    # Retrieve configuration values for time thresholds and visual features
-    config = get_config()
-    
-    # If visual button disabling is turned off in config, skip JS injection
-    if not config["enable_visual_disabling"]:
+    """Freeze the clock at the first reveal and, in enforce mode, grey out ratings that are too high."""
+    global _reveal
+    if card.id != _card_id or _limits is None:
         return
+    if _reveal is None:
+        # Only the first reveal counts: re-showing the answer (e.g. after an edit) must not add time.
+        _reveal = time.time()
+    cfg = get_config()
+    latency = _latency()
+    allowed = logic.max_allowed_ease(latency, _limits, cfg)
+    _eval_bottom(ANSWER_JS.replace("__RR__", _payload(cfg, latency=round(latency, 2), allowed=allowed)))
 
-    # Calculate exact recall latency (in seconds) spent before clicking 'Show Answer'
-    recall_latency = max(0.0, answer_reveal_time - card_start_time)
-
-    # Extract threshold limits from configuration
-    easy_limit = config["easy_max_seconds"]
-    good_limit = config["good_max_seconds"]
-    hard_limit = config["hard_max_seconds"]
-
-    # Construct JavaScript payload to stop live timer and freeze UI button states
-    js_code = f"""
-    (function() {{
-        // STOP repeating interval timer so timer freezes when Show Answer is clicked
-        if (window.recallRatersTimer) {{
-            clearInterval(window.recallRatersTimer);
-            window.recallRatersTimer = null;
-        }}
-
-        // Exact recall duration in seconds frozen at the moment Show Answer was pressed
-        var frozenElapsedSec = {recall_latency};
-
-        // Helper function to recursively query elements across standard DOM, Shadow DOM roots, and iFrames
-        function queryAllDeep(selector, root) {{
-            root = root || document;
-            var elements = Array.from(root.querySelectorAll(selector));
-            
-            // Traverses shadow root boundaries on all child nodes
-            var allNodes = Array.from(root.querySelectorAll("*"));
-            for (var i = 0; i < allNodes.length; i++) {{
-                if (allNodes[i].shadowRoot) {{
-                    elements = elements.concat(queryAllDeep(selector, allNodes[i].shadowRoot));
-                }}
-            }}
-            return elements;
-        }}
-
-        // Helper function to locate answer buttons using deep DOM, Shadow DOM, data attributes, and text
-        function findAnswerButtons() {{
-            var result = {{ again: null, hard: null, good: null, easy: null }};
-            
-            // Query all button candidate elements deep across Shadow DOM and iFrames
-            var candidates = queryAllDeep("button, .ansbtn, [role='button'], a.btn, [data-ease]");
-            
-            // Scan candidates for data-ease attributes, IDs, or visible text
-            for (var i = 0; i < candidates.length; i++) {{
-                var el = candidates[i];
-                var easeAttr = el.getAttribute("data-ease") || el.dataset.ease || el.id || "";
-                var text = (el.innerText || el.textContent || "").trim().toLowerCase();
-                
-                if (!result.again && (easeAttr === "1" || easeAttr === "ease1" || text.includes("again") || text === "1")) result.again = el;
-                if (!result.hard  && (easeAttr === "2" || easeAttr === "ease2" || text.includes("hard")  || text === "2")) result.hard  = el;
-                if (!result.good  && (easeAttr === "3" || easeAttr === "ease3" || text.includes("good")  || text === "3")) result.good  = el;
-                if (!result.easy  && (easeAttr === "4" || easeAttr === "ease4" || text.includes("easy")  || text === "4")) result.easy  = el;
-            }}
-            
-            return result;
-        }}
-
-        // Helper function to apply disabled visual state, CSS !important properties, and capture-phase event listeners
-        function setButtonDisabled(btn, disabled) {{
-            if (!btn) return;
-            
-            // Attach capture-phase click and pointer event interceptor to button once
-            if (!btn.__recallRatersInterceptor) {{
-                btn.__recallRatersInterceptor = true;
-                var interceptor = function(e) {{
-                    if (btn.getAttribute("data-recall-raters-disabled") === "true") {{
-                        e.preventDefault();
-                        e.stopPropagation();
-                        e.stopImmediatePropagation();
-                        return false;
-                    }}
-                }};
-                btn.addEventListener("click", interceptor, true);
-                btn.addEventListener("mousedown", interceptor, true);
-                btn.addEventListener("pointerdown", interceptor, true);
-            }}
-            
-            if (disabled) {{
-                btn.disabled = true;
-                btn.setAttribute("disabled", "true");
-                btn.setAttribute("data-recall-raters-disabled", "true");
-                btn.style.setProperty("opacity", "0.15", "important");
-                btn.style.setProperty("filter", "grayscale(100%)", "important");
-                btn.style.setProperty("pointer-events", "none", "important");
-                btn.style.setProperty("cursor", "not-allowed", "important");
-                if (btn.parentElement) {{
-                    btn.parentElement.style.setProperty("pointer-events", "none", "important");
-                }}
-            }} else {{
-                btn.disabled = false;
-                btn.removeAttribute("disabled");
-                btn.removeAttribute("data-recall-raters-disabled");
-                btn.style.setProperty("opacity", "1.0", "important");
-                btn.style.setProperty("filter", "none", "important");
-                btn.style.setProperty("pointer-events", "auto", "important");
-                btn.style.setProperty("cursor", "pointer", "important");
-                if (btn.parentElement) {{
-                    btn.parentElement.style.setProperty("pointer-events", "auto", "important");
-                }}
-            }}
-        }}
-
-        // Helper function to render a minimal, native-styled live timer badge
-        function renderCustomTimerBadge(elapsedSec, easyLimit, goodLimit, hardLimit) {{
-            var badge = document.getElementById("recall-raters-timer-badge");
-            if (!badge) {{
-                badge = document.createElement("div");
-                badge.id = "recall-raters-timer-badge";
-                badge.style.cssText = `
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    padding: 3px 10px;
-                    margin: 6px auto 2px auto;
-                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-                    font-size: 12px;
-                    font-weight: 500;
-                    color: #a1a1aa;
-                    background: rgba(255, 255, 255, 0.06);
-                    border: 1px solid rgba(255, 255, 255, 0.12);
-                    border-radius: 12px;
-                    user-select: none;
-                    vertical-align: middle;
-                `;
-                
-                // Attach badge into middle container or document body
-                var targetContainer = document.querySelector("#middle") || document.querySelector(".stat") || document.body;
-                if (targetContainer) {{
-                    targetContainer.appendChild(badge);
-                }}
-            }}
-
-            var secs = Math.floor(elapsedSec);
-            
-            // Format subtle non-flashy text label matching native theme
-            if (elapsedSec <= easyLimit) {{
-                badge.textContent = secs + "s (Easy)";
-                badge.style.color = "#a1a1aa";
-            }} else if (elapsedSec <= goodLimit) {{
-                badge.textContent = secs + "s (Good)";
-                badge.style.color = "#a1a1aa";
-            }} else if (elapsedSec <= hardLimit) {{
-                badge.textContent = secs + "s (Hard)";
-                badge.style.color = "#a1a1aa";
-            }} else {{
-                badge.textContent = secs + "s (Again)";
-                badge.style.color = "#f87171";
-            }}
-        }}
-
-        // Render frozen timer badge at exact recall latency
-        renderCustomTimerBadge(frozenElapsedSec, {easy_limit}, {good_limit}, {hard_limit});
-
-        // Locate answer buttons and freeze allowed rating states
-        var btns = findAnswerButtons();
-        if (btns.easy) {{
-            setButtonDisabled(btns.easy, frozenElapsedSec > {easy_limit});
-        }}
-        if (btns.good) {{
-            setButtonDisabled(btns.good, frozenElapsedSec > {good_limit});
-        }}
-        if (btns.hard) {{
-            setButtonDisabled(btns.hard, frozenElapsedSec > {hard_limit});
-        }}
-    }})();
-    """
-    
-    # Clean up any lingering badge from top QA webview
-    cleanup_top_webview()
-    # Safely execute JavaScript strictly inside bottom bar webview
-    eval_in_bottom_bar(js_code)
 
 def on_will_answer_card(ease_tuple, reviewer, card):
     """
-    Backend enforcement hook: Intercepts card rating submissions.
-    Ensures ratings triggered via keyboard shortcuts (1, 2, 3, 4, Space) strictly obey time caps.
-    
-    Parameters:
-      ease_tuple: Tuple (continue_answering: bool, ease: int)
-      reviewer: Anki Reviewer instance
-      card: Current Card instance
-      
-    Returns:
-      Modified tuple (continue_answering, enforced_ease)
+    Log every review; in enforce mode demote any too-high rating to the highest allowed one.
+    Demoting (rather than cancelling) means one keypress always works — Space included — and the
+    recorded rating is always honest.
     """
-    # card_start_time and answer_reveal_time are only read (not mutated) in this scope, so no global statement is needed
-    
-    # Retrieve configuration thresholds
-    config = get_config()
-    
-    # If backend enforcement is disabled, allow original rating unchanged
-    if not config["enable_backend_enforcement"]:
+    proceed, pressed = ease_tuple
+    if not proceed or card.id != _card_id or _limits is None:
         return ease_tuple
+    cfg = get_config()
+    latency = _latency()
+    allowed = logic.max_allowed_ease(latency, _limits, cfg)
+    final = min(pressed, allowed) if cfg["mode"] == "enforce" else pressed
+    _log_review(card, latency, pressed, allowed, final, cfg["mode"])
+    if final != pressed:
+        tooltip(f"Capped to {logic.EASE_NAMES[final]}: recall took {latency:.1f}s "
+                f"(limit for {logic.EASE_NAMES[pressed]} was {_limit_for(pressed):.1f}s)")
+    return (True, final)
 
-    # Compute recall latency based on when Show Answer was pressed
-    if answer_reveal_time > 0.0:
-        elapsed = answer_reveal_time - card_start_time
-    else:
-        elapsed = time.time() - card_start_time
-    
-    # Unpack user requested ease rating (1 = Again, 2 = Hard, 3 = Good, 4 = Easy)
-    original_ease = ease_tuple[1]
-    enforced_ease = original_ease
-    
-    # Extract configured thresholds
-    easy_limit = config["easy_max_seconds"]
-    good_limit = config["good_max_seconds"]
-    hard_limit = config["hard_max_seconds"]
 
-    # Cancel rating submission if user presses shortcut key for a disabled ease rating
-    if original_ease == 4 and elapsed > easy_limit:
-        # 'Easy' (4) rating is disabled (> 2.0s latency): Block shortcut keypress completely
-        return (False, original_ease)
-    elif original_ease == 3 and elapsed > good_limit:
-        # 'Good' (3) rating is disabled (> 5.0s latency): Block shortcut keypress completely
-        return (False, original_ease)
-    elif original_ease == 2 and elapsed > hard_limit:
-        # 'Hard' (2) rating is disabled (> 10.0s latency): Block shortcut keypress completely
-        return (False, original_ease)
+def _limit_for(ease):
+    return {logic.EASY: _limits["easy"], logic.GOOD: _limits["good"], logic.HARD: _limits["hard"]}.get(ease, 0.0)
 
-    # Allowed rating: Permit card answering with requested rating
-    return (True, original_ease)
 
-# Import Qt GUI widget modules for custom settings dialog
-from aqt.qt import (
-    QDialog,
-    QVBoxLayout,
-    QFormLayout,
-    QSpinBox,
-    QCheckBox,
-    QLabel,
-    QDialogButtonBox,
-)
+def on_did_answer_card(reviewer, card, ease):
+    """Card answered: forget it, so its next appearance (learning step) is timed from scratch."""
+    global _card_id
+    _card_id = None
+
+
+def on_reviewer_end():
+    global _card_id
+    _card_id = None
+
+
+def _log_review(card, latency, pressed, allowed, final, mode):
+    """Append one JSON line per review — the data the settings dialog uses to suggest budgets."""
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        row = {"ts": int(time.time()), "cid": card.id, "did": card.did, "words": _words,
+               "reading": _limits["reading"], "latency": round(latency, 2),
+               "pressed": pressed, "allowed": allowed, "final": final, "mode": mode}
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError:
+        pass  # logging must never interrupt a review
+
+
+def read_log():
+    try:
+        with open(LOG_PATH, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+# ---- Settings dialog -----------------------------------------------------------------------------------------
 
 def show_config_dialog():
-    """
-    Displays a graphical PyQt Settings dialog allowing the user to configure custom time thresholds
-    using natural whole numbers (integers: 2s, 5s, 10s) and feature toggles.
-    """
-    if not mw:
-        return
-
-    # Retrieve current active configuration dictionary
-    config = get_config()
-
-    # Instantiate QDialog parented to Anki main window
+    """Settings with decimal inputs, plus a calibration panel driven by the record-mode log."""
+    from aqt.qt import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel,
+                        QPushButton, QVBoxLayout)
+    cfg = get_config()
     dialog = QDialog(mw)
     dialog.setWindowTitle("Recall Raters Settings")
-    dialog.setMinimumWidth(380)
+    dialog.setMinimumWidth(440)
+    layout, form = QVBoxLayout(), QFormLayout()
 
-    layout = QVBoxLayout()
-    form_layout = QFormLayout()
+    mode = QComboBox()
+    mode.addItems(["record", "enforce"])
+    mode.setCurrentText(cfg["mode"])
+    form.addRow(QLabel("Mode (record = log only, enforce = cap ratings):"), mode)
 
-    # Easy Max Seconds SpinBox input control (clean integer natural numbers)
-    easy_spin = QSpinBox()
-    easy_spin.setRange(1, 300)
-    easy_spin.setSingleStep(1)
-    easy_spin.setValue(int(config["easy_max_seconds"]))
-    form_layout.addRow(QLabel("Easy Max Time (sec):"), easy_spin)
+    def spin(value, lo, hi, step, decimals=1, suffix=" s"):
+        s = QDoubleSpinBox()
+        s.setRange(lo, hi)
+        s.setSingleStep(step)
+        s.setDecimals(decimals)
+        s.setSuffix(suffix)
+        s.setValue(value)
+        return s
 
-    # Good Max Seconds SpinBox input control (clean integer natural numbers)
-    good_spin = QSpinBox()
-    good_spin.setRange(1, 300)
-    good_spin.setSingleStep(1)
-    good_spin.setValue(int(config["good_max_seconds"]))
-    form_layout.addRow(QLabel("Good Max Time (sec):"), good_spin)
+    per_word = spin(cfg["reading_seconds_per_word"], 0.0, 1.0, 0.05, 2, " s/word")
+    easy = spin(cfg["easy_recall_seconds"], 0.5, 120, 0.5)
+    good = spin(cfg["good_recall_seconds"], 0.5, 120, 0.5)
+    hard = spin(cfg["hard_recall_seconds"], 0.5, 300, 0.5)
+    instant = spin(cfg["instant_reveal_fraction"], 0.0, 1.0, 0.05, 2, "")
+    form.addRow(QLabel("Reading allowance per word:"), per_word)
+    form.addRow(QLabel("Easy: recall within (after reading):"), easy)
+    form.addRow(QLabel("Good: recall within (after reading):"), good)
+    form.addRow(QLabel("Hard: recall within (after reading):"), hard)
+    form.addRow(QLabel("Instant-reveal cap (share of reading time):"), instant)
+    layout.addLayout(form)
 
-    # Hard Max Seconds SpinBox input control (clean integer natural numbers)
-    hard_spin = QSpinBox()
-    hard_spin.setRange(1, 300)
-    hard_spin.setSingleStep(1)
-    hard_spin.setValue(int(config["hard_max_seconds"]))
-    form_layout.addRow(QLabel("Hard Max Time (sec):"), hard_spin)
+    records = read_log()
+    suggestion = logic.suggest_recall_budgets(records)
+    if suggestion:
+        info = (f"Calibration from {suggestion['samples']} recalled reviews: suggested "
+                f"Easy {suggestion['easy_recall_seconds']} s · Good {suggestion['good_recall_seconds']} s · "
+                f"Hard {suggestion['hard_recall_seconds']} s.")
+    else:
+        info = f"{len(records)} reviews logged. Suggestions appear after 50 recalled reviews."
+    layout.addWidget(QLabel(info))
+    if suggestion:
+        apply_btn = QPushButton("Apply suggested budgets")
 
-    # Feature Toggles Checkboxes
-    visual_check = QCheckBox("Enable visual button disabling")
-    visual_check.setChecked(config["enable_visual_disabling"])
-    form_layout.addRow(visual_check)
+        def apply_suggestion():
+            easy.setValue(suggestion["easy_recall_seconds"])
+            good.setValue(suggestion["good_recall_seconds"])
+            hard.setValue(suggestion["hard_recall_seconds"])
+        apply_btn.clicked.connect(apply_suggestion)
+        layout.addWidget(apply_btn)
 
-    backend_check = QCheckBox("Enable backend shortcut enforcement")
-    backend_check.setChecked(config["enable_backend_enforcement"])
-    form_layout.addRow(backend_check)
-
-    layout.addLayout(form_layout)
-
-    # Qt5 / Qt6 compatible QDialogButtonBox setup
-    try:
-        save_flag = QDialogButtonBox.StandardButton.Save
-        cancel_flag = QDialogButtonBox.StandardButton.Cancel
-    except AttributeError:
-        save_flag = QDialogButtonBox.Save
-        cancel_flag = QDialogButtonBox.Cancel
-
-    button_box = QDialogButtonBox(save_flag | cancel_flag)
-    button_box.accepted.connect(dialog.accept)
-    button_box.rejected.connect(dialog.reject)
-    layout.addWidget(button_box)
-
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
     dialog.setLayout(layout)
 
-    # If user clicks Save, write updated configuration to Anki Add-on Manager
     if dialog.exec():
-        new_config = {
-            "easy_max_seconds": int(easy_spin.value()),
-            "good_max_seconds": int(good_spin.value()),
-            "hard_max_seconds": int(hard_spin.value()),
-            "enable_visual_disabling": bool(visual_check.isChecked()),
-            "enable_backend_enforcement": bool(backend_check.isChecked()),
-        }
-        mw.addonManager.writeConfig(__name__, new_config)
+        mw.addonManager.writeConfig(__name__, {
+            "mode": mode.currentText(),
+            "reading_seconds_per_word": round(per_word.value(), 2),
+            "easy_recall_seconds": round(easy.value(), 1),
+            "good_recall_seconds": round(good.value(), 1),
+            "hard_recall_seconds": round(hard.value(), 1),
+            "instant_reveal_fraction": round(instant.value(), 2),
+        })
 
-# Register hook to capture when card question is rendered
+
 gui_hooks.reviewer_did_show_question.append(on_show_question)
-
-# Register hook to capture when card answer is rendered
 gui_hooks.reviewer_did_show_answer.append(on_show_answer)
-
-# Register hook to intercept card rating submission before state update
 gui_hooks.reviewer_will_answer_card.append(on_will_answer_card)
+gui_hooks.reviewer_did_answer_card.append(on_did_answer_card)
+gui_hooks.reviewer_will_end.append(on_reviewer_end)
 
-# Register custom GUI config action in Anki Add-on Manager
-if mw and hasattr(mw, "addonManager") and mw.addonManager:
+if mw and getattr(mw, "addonManager", None):
     mw.addonManager.setConfigAction(__name__, show_config_dialog)
-
-# Add menu action under Anki's main 'Tools' menu
 if mw and hasattr(mw, "form") and hasattr(mw.form, "menuTools"):
-    action = mw.form.menuTools.addAction("Recall Raters Settings...")
-    action.triggered.connect(show_config_dialog)
+    mw.form.menuTools.addAction("Recall Raters Settings...").triggered.connect(show_config_dialog)

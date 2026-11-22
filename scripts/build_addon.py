@@ -192,12 +192,27 @@ def main():
         # Ensure parent addons21 directory exists
         target_addons_dir.mkdir(parents=True, exist_ok=True)
         
-        # Remove existing destination directory if present to perform clean overwrite
+        # Anki keeps the user's saved settings in meta.json and add-on data in user_files/ inside this folder.
+        # A clean overwrite must carry both over, otherwise every reinstall silently resets the settings
+        # and deletes the calibration log.
+        preserved = {}
         if addon_dest_dir.exists():
+            for keep in ("meta.json", "user_files"):
+                if (addon_dest_dir / keep).exists():
+                    stash = dist_dir / f".preserve_{keep}"
+                    if stash.exists():
+                        shutil.rmtree(stash) if stash.is_dir() else stash.unlink()
+                    shutil.move(str(addon_dest_dir / keep), str(stash))
+                    preserved[keep] = stash
             shutil.rmtree(addon_dest_dir)
-            
-        # Copy entire src_dir tree to target add-on destination
-        shutil.copytree(src_dir, addon_dest_dir)
+
+        # Copy entire src_dir tree to target add-on destination (bytecode caches excluded)
+        shutil.copytree(src_dir, addon_dest_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+        # Restore the user's settings and data next to the fresh code
+        for keep, stash in preserved.items():
+            shutil.move(str(stash), str(addon_dest_dir / keep))
+            print(f"   Preserved {keep}")
         print(f"✨ Successfully installed Recall Raters to: {addon_dest_dir}")
         print("👉 Launch Anki to activate the updated add-on.")
 

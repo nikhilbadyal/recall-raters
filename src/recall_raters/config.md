@@ -1,11 +1,18 @@
-# Recall Raters Configuration Guide
+# Recall Raters configuration
 
-Configure quantitative timer thresholds for rating buttons in Anki.
+The clock runs from the moment a question appears until the answer is revealed. Each card's limits are
+**reading allowance + recall budget**, where reading allowance = words on the question × `reading_seconds_per_word`.
+Easier: use **Tools → Recall Raters Settings…**, which also shows calibration suggestions.
 
-### Options
+- **`mode`**: `"enforce"` greys out ratings that are too slow and demotes any higher rating — mouse, `1`–`4`
+  or `Space` — to the highest allowed one, with a tooltip; `"record"` blocks nothing. Every review's timing
+  is logged in **both** modes, so calibration data builds up while enforcing. (Default: `"enforce"`)
+- **`reading_seconds_per_word`**: reading allowance per question word. `0.2` ≈ 300 words/minute — familiar
+  cards are re-read fast. (Default: `0.2`)
+- **`easy_recall_seconds`**: recall time after reading still allowed for **Easy**. (Default: `1.5`)
+- **`good_recall_seconds`**: … for **Good**. (Default: `4.0`)
+- **`hard_recall_seconds`**: … for **Hard**; beyond this only **Again** remains. (Default: `8.0`)
+- **`instant_reveal_fraction`**: revealing the answer faster than this share of the reading allowance means
+  the question wasn't read (recognition, not recall) — the rating is capped at **Hard**. (Default: `0.4`)
 
-- **`easy_max_seconds`**: Maximum allowed review time (in seconds) to rate a card **Easy**. (Default: `2.0`)
-- **`good_max_seconds`**: Maximum allowed review time (in seconds) to rate a card **Good**. (Default: `5.0`)
-- **`hard_max_seconds`**: Maximum allowed review time (in seconds) to rate a card **Hard**. Beyond this time limit, cards are automatically demoted to **Again**. (Default: `10.0`)
-- **`enable_visual_disabling`**: Dynamically grays out bottom bar rating buttons in real-time as timer passes each threshold. (Default: `true`)
-- **`enable_backend_enforcement`**: Enforces time caps on keyboard shortcuts (`1`, `2`, `3`, `4`, `Space`) so ratings cannot be bypassed. (Default: `true`)
+Review timings are logged to `user_files/latency_log.jsonl` inside the add-on folder (kept across updates).

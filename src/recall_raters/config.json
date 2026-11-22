@@ -1,7 +1,8 @@
 {
-  "easy_max_seconds": 2,
-  "good_max_seconds": 5,
-  "hard_max_seconds": 10,
-  "enable_visual_disabling": true,
-  "enable_backend_enforcement": true
+  "mode": "enforce",
+  "reading_seconds_per_word": 0.2,
+  "easy_recall_seconds": 1.5,
+  "good_recall_seconds": 4.0,
+  "hard_recall_seconds": 8.0,
+  "instant_reveal_fraction": 0.4
 }
