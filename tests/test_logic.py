@@ -49,6 +49,16 @@ class Limits(unittest.TestCase):
         self.assertEqual(logic.max_allowed_ease(3.0, lim, CFG), logic.EASY)
 
 
+class Blocking(unittest.TestCase):
+    def test_enforce_refuses_only_ratings_above_allowed(self):
+        self.assertTrue(logic.is_blocked(logic.GOOD, logic.HARD, "enforce"))
+        self.assertFalse(logic.is_blocked(logic.HARD, logic.HARD, "enforce"))
+        self.assertFalse(logic.is_blocked(logic.AGAIN, logic.AGAIN, "enforce"))
+
+    def test_record_mode_never_blocks(self):
+        self.assertFalse(logic.is_blocked(logic.EASY, logic.AGAIN, "record"))
+
+
 class Config(unittest.TestCase):
     def test_bad_values_fall_back_to_defaults(self):
         cfg = logic.merge_config({"mode": "nonsense", "easy_recall_seconds": "abc", "good_recall_seconds": 5})

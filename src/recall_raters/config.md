@@ -4,8 +4,8 @@ The clock runs from the moment a question appears until the answer is revealed. 
 **reading allowance + recall budget**, where reading allowance = words on the question × `reading_seconds_per_word`.
 Easier: use **Tools → Recall Raters Settings…**, which also shows calibration suggestions.
 
-- **`mode`**: `"enforce"` greys out ratings that are too slow and demotes any higher rating — mouse, `1`–`4`
-  or `Space` — to the highest allowed one, with a tooltip; `"record"` blocks nothing. Every review's timing
+- **`mode`**: `"enforce"` greys out ratings that are too slow; pressing one anyway — mouse, `1`–`4` or
+  `Space` — is refused with a tooltip and the card stays on its answer side; `"record"` blocks nothing. Every review's timing
   is logged in **both** modes, so calibration data builds up while enforcing. (Default: `"enforce"`)
 - **`reading_seconds_per_word`**: reading allowance per question word. `0.2` ≈ 300 words/minute — familiar
   cards are re-read fast. (Default: `0.2`)

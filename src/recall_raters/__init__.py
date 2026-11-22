@@ -5,8 +5,9 @@ How it works (rules live in logic.py so they can be unit-tested without Anki):
 - The clock starts when a card's question appears and stops when the answer is revealed ("recall latency").
 - Each card gets a reading allowance (question words x seconds-per-word) on top of per-rating recall budgets,
   so long cards aren't penalised for needing to be read.
-- mode "enforce" (default): too-slow ratings are greyed out and any higher rating (mouse, 1-4 keys, Space) is
-  demoted to the highest allowed one, with a tooltip saying why. mode "record": nothing is blocked.
+- mode "enforce" (default): too-slow ratings are greyed out; pressing one anyway (mouse, 1-4 keys, Space) is
+  refused with a tooltip and the card stays on its answer side, so the back can still be read before choosing
+  an allowed rating. mode "record": nothing is blocked.
   Every review's latency is logged in both modes, so budgets can be calibrated from real data meanwhile.
 """
 import json
@@ -166,9 +167,9 @@ def on_show_answer(card):
 
 def on_will_answer_card(ease_tuple, reviewer, card):
     """
-    Log every review; in enforce mode demote any too-high rating to the highest allowed one.
-    Demoting (rather than cancelling) means one keypress always works — Space included — and the
-    recorded rating is always honest.
+    In enforce mode, refuse a rating the recall time doesn't allow: the card is NOT answered and stays on
+    its answer side (so the back can still be read), and a tooltip says which ratings are allowed.
+    Logging happens in on_did_answer_card, so refused key presses never reach the calibration log.
     """
     proceed, pressed = ease_tuple
     if not proceed or card.id != _card_id or _limits is None:
@@ -176,12 +177,12 @@ def on_will_answer_card(ease_tuple, reviewer, card):
     cfg = get_config()
     latency = _latency()
     allowed = logic.max_allowed_ease(latency, _limits, cfg)
-    final = min(pressed, allowed) if cfg["mode"] == "enforce" else pressed
-    _log_review(card, latency, pressed, allowed, final, cfg["mode"])
-    if final != pressed:
-        tooltip(f"Capped to {logic.EASE_NAMES[final]}: recall took {latency:.1f}s "
-                f"(limit for {logic.EASE_NAMES[pressed]} was {_limit_for(pressed):.1f}s)")
-    return (True, final)
+    if logic.is_blocked(pressed, allowed, cfg["mode"]):
+        choices = " or ".join(logic.EASE_NAMES[e] for e in range(allowed, 0, -1))
+        tooltip(f"{logic.EASE_NAMES[pressed]} isn't allowed: recall took {latency:.1f}s "
+                f"({logic.EASE_NAMES[pressed]} ≤ {_limit_for(pressed):.1f}s). Press {choices}.")
+        return (False, pressed)
+    return ease_tuple
 
 
 def _limit_for(ease):
@@ -189,8 +190,14 @@ def _limit_for(ease):
 
 
 def on_did_answer_card(reviewer, card, ease):
-    """Card answered: forget it, so its next appearance (learning step) is timed from scratch."""
+    """
+    Card actually answered: log it, then forget it so its next appearance (learning step) is timed afresh.
+    """
     global _card_id
+    if card.id == _card_id and _limits is not None:
+        cfg = get_config()
+        latency = _latency()
+        _log_review(card, latency, ease, logic.max_allowed_ease(latency, _limits, cfg), cfg["mode"])
     _card_id = None
 
 
@@ -199,13 +206,13 @@ def on_reviewer_end():
     _card_id = None
 
 
-def _log_review(card, latency, pressed, allowed, final, mode):
+def _log_review(card, latency, ease, allowed, mode):
     """Append one JSON line per review — the data the settings dialog uses to suggest budgets."""
     try:
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
         row = {"ts": int(time.time()), "cid": card.id, "did": card.did, "words": _words,
                "reading": _limits["reading"], "latency": round(latency, 2),
-               "pressed": pressed, "allowed": allowed, "final": final, "mode": mode}
+               "pressed": ease, "allowed": allowed, "mode": mode}
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
     except OSError:

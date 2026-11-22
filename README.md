@@ -29,8 +29,9 @@ answer was only *recognised* — the rating is capped at **Hard**.
 - **Enforced from day one, recorded in parallel.** `enforce` (default) greys out too-slow ratings and caps the
   rest; every review's timing is logged either way, so calibration data builds up while enforcing. `record`
   mode blocks nothing (useful for trying it out).
-- **Honest ratings without dead keys.** In `enforce` mode any too-high rating — mouse, `1`–`4` or `Space` — is
-  **demoted** to the highest allowed one, with a tooltip like *"Capped to Hard: recall took 14.2s"*.
+- **Honest ratings, and the back stays readable.** In `enforce` mode a too-high rating — mouse, `1`–`4` or
+  `Space` — is **refused**: the card stays on its answer side and a tooltip says what's allowed, e.g.
+  *"Good isn't allowed: recall took 12.1s (Good ≤ 8.8s). Press Hard or Again."*
 - **Calibration from your own data.** After 50 recalled reviews, **Tools → Recall Raters Settings…** suggests
   recall budgets (25th / 60th / 90th percentile of your recall time beyond reading) with one click to apply.
 - **Tamper-resistant clock.** Editing a card mid-review or re-showing the answer doesn't reset or extend the timer.

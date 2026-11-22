@@ -84,6 +84,15 @@ def max_allowed_ease(latency, limits, cfg):
     return best
 
 
+def is_blocked(pressed, allowed, mode):
+    """
+    True when a rating must be refused: enforce mode and a rating above what the recall time allows.
+    A refused rating is not answered — the card stays on its answer side so the back can still be read,
+    and the user picks an allowed rating (auto-answering with a lower rating skipped the back entirely).
+    """
+    return mode == "enforce" and pressed > allowed
+
+
 def suggest_recall_budgets(records):
     """
     Suggest recall budgets from logged reviews (record mode). Uses only reviews he rated Hard or better,
