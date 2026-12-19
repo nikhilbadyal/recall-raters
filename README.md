@@ -19,8 +19,10 @@ cards) on top of a recall budget:
 | **Hard** | reading + 8 s | 9.6 s | 12.8 s |
 | **Again** | anything slower | — | — |
 
-**Instant reveal:** revealing faster than 40% of the reading allowance means the question wasn't read, so the
-answer was only *recognised* — the rating is capped at **Hard**.
+**Instant reveal:** revealing faster than 40% of the time needed to read **up to the first cloze gap** means the
+cue wasn't read, so the answer was only *recognised* — the rating is capped at **Hard** and the badge says
+*"too fast to have read the cue"*. (A gap early in a long sentence — "Simon Commission was sent in the year [...]" —
+only needs those first words read, so a fast reveal there counts as real recall.)
 
 ---
 

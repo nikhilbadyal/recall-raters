@@ -23,8 +23,8 @@ DEFAULTS = {
     "easy_recall_seconds": 1.5,
     "good_recall_seconds": 4.0,
     "hard_recall_seconds": 8.0,
-    # Revealing faster than this share of the reading allowance means the question wasn't read, so the
-    # answer could only be *recognised*, not recalled — such reviews are capped at Hard.
+    # Revealing faster than this share of the time needed to read *up to the first cloze gap* means the cue
+    # wasn't read, so the answer could only be *recognised*, not recalled — such reviews are capped at Hard.
     "instant_reveal_fraction": 0.4,
 }
 
@@ -39,6 +39,17 @@ def count_words(question_html):
     text = _STYLE_OR_SCRIPT.sub(" ", question_html or "")
     text = html.unescape(_TAG.sub(" ", text))
     return len(_WORD.findall(text))
+
+
+def words_to_gap(question_html):
+    """
+    Words a reader must get through to reach the first cloze gap "[...]" (gap included); the whole question
+    when there is no gap. "Simon Commission was sent in the year [...], which ..." needs 8 words, not 23:
+    the answer is cued before the rest of the sentence, so fast reveals there are genuine recall.
+    """
+    text = _STYLE_OR_SCRIPT.sub(" ", question_html or "")
+    tokens = _WORD.findall(html.unescape(_TAG.sub(" ", text)))
+    return tokens.index("[...]") + 1 if "[...]" in tokens else len(tokens)
 
 
 def merge_config(user):
@@ -57,15 +68,27 @@ def merge_config(user):
     return cfg
 
 
-def limits_for(words, cfg):
-    """Absolute second limits for this card: {'reading', 'easy', 'good', 'hard'}."""
-    reading = round(words * cfg["reading_seconds_per_word"], 2)
+def limits_for(words, cfg, gap_words=None):
+    """
+    Absolute second limits for this card: {'reading', 'instant', 'easy', 'good', 'hard'}.
+    Rating limits use the whole question (generous); the instant-reveal threshold uses only the words up to
+    the first gap (gap_words), because that's all that must be read before the answer is cued.
+    """
+    per_word = cfg["reading_seconds_per_word"]
+    reading = round(words * per_word, 2)
+    cue = words if gap_words is None else min(gap_words, words)
     return {
         "reading": reading,
+        "instant": round(cfg["instant_reveal_fraction"] * cue * per_word, 2),
         "easy": round(reading + cfg["easy_recall_seconds"], 2),
         "good": round(reading + cfg["good_recall_seconds"], 2),
         "hard": round(reading + cfg["hard_recall_seconds"], 2),
     }
+
+
+def instant_capped(latency, limits):
+    """True when the answer was revealed before the cue could have been read (recognition, not recall)."""
+    return latency < limits["instant"]
 
 
 def max_allowed_ease(latency, limits, cfg):
@@ -78,8 +101,7 @@ def max_allowed_ease(latency, limits, cfg):
         best = HARD
     else:
         best = AGAIN
-    # Instant reveal: answer shown before the question could even be read -> recognition, not recall.
-    if limits["reading"] > 0 and latency < cfg["instant_reveal_fraction"] * limits["reading"]:
+    if instant_capped(latency, limits):
         best = min(best, HARD)
     return best
 

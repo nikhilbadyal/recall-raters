@@ -12,7 +12,8 @@ Easier: use **Tools → Recall Raters Settings…**, which also shows calibratio
 - **`easy_recall_seconds`**: recall time after reading still allowed for **Easy**. (Default: `1.5`)
 - **`good_recall_seconds`**: … for **Good**. (Default: `4.0`)
 - **`hard_recall_seconds`**: … for **Hard**; beyond this only **Again** remains. (Default: `8.0`)
-- **`instant_reveal_fraction`**: revealing the answer faster than this share of the reading allowance means
-  the question wasn't read (recognition, not recall) — the rating is capped at **Hard**. (Default: `0.4`)
+- **`instant_reveal_fraction`**: revealing the answer faster than this share of the time needed to read up to
+  the first cloze gap (whole question if there's no gap) means the cue wasn't read (recognition, not recall) —
+  the rating is capped at **Hard**. (Default: `0.4`)
 
 Review timings are logged to `user_files/latency_log.jsonl` inside the add-on folder (kept across updates).

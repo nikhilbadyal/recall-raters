@@ -47,7 +47,7 @@ def _latency():
 
 # One badge renderer shared by the question and answer phases. Values arrive as a JSON object `RR`.
 BADGE_JS = """
-function rrBadge(elapsed, RR) {
+function rrBadge(elapsed, RR, finalLabel) {
   var badge = document.getElementById("recall-raters-timer-badge");
   if (!badge) {
     badge = document.createElement("div");
@@ -58,8 +58,11 @@ function rrBadge(elapsed, RR) {
     var host = document.querySelector("#middle") || document.querySelector(".stat") || document.body;
     host.appendChild(badge);
   }
-  var label = elapsed <= RR.easy ? "Easy" : elapsed <= RR.good ? "Good" : elapsed <= RR.hard ? "Hard" : "Again";
-  var text = elapsed.toFixed(1) + "s · " + label + " (read " + RR.reading.toFixed(1) + "s)";
+  // After reveal the label is the rating Python enforces (finalLabel), so badge and buttons always agree.
+  var label = finalLabel || (elapsed < RR.instant ? "reading…"
+    : elapsed <= RR.easy ? "Easy" : elapsed <= RR.good ? "Good" : elapsed <= RR.hard ? "Hard" : "Again");
+  var text = elapsed.toFixed(1) + "s · " + label;
+  text += RR.capped ? " (too fast to have read the cue)" : " (read " + RR.reading.toFixed(1) + "s)";
   if (RR.mode === "record") text += " · recording";
   badge.textContent = text;
   badge.style.color = label === "Again" ? "#f87171" : "#a1a1aa";
@@ -82,7 +85,7 @@ ANSWER_JS = BADGE_JS + """
 (function () {
   var RR = __RR__;
   if (window.recallRatersTimer) { clearInterval(window.recallRatersTimer); window.recallRatersTimer = null; }
-  rrBadge(RR.latency, RR);
+  rrBadge(RR.latency, RR, RR.allowedName);
   if (RR.mode !== "enforce") return;
 
   function queryAllDeep(selector, root) {
@@ -145,8 +148,9 @@ def on_show_question(card):
         # unanswered card — e.g. after editing it mid-review — keep the original start, so editing can't
         # be used to reset the timer.
         _card_id, _start, _reveal = card.id, time.time(), None
-        _words = logic.count_words(card.question())
-        _limits = logic.limits_for(_words, cfg)
+        question = card.question()
+        _words = logic.count_words(question)
+        _limits = logic.limits_for(_words, cfg, logic.words_to_gap(question))
     elapsed_ms = int((time.time() - _start) * 1000)
     _eval_bottom(QUESTION_JS.replace("__RR__", _payload(cfg, elapsedMs=elapsed_ms)))
 
@@ -162,7 +166,9 @@ def on_show_answer(card):
     cfg = get_config()
     latency = _latency()
     allowed = logic.max_allowed_ease(latency, _limits, cfg)
-    _eval_bottom(ANSWER_JS.replace("__RR__", _payload(cfg, latency=round(latency, 2), allowed=allowed)))
+    _eval_bottom(ANSWER_JS.replace("__RR__", _payload(
+        cfg, latency=round(latency, 2), allowed=allowed, allowedName=logic.EASE_NAMES[allowed],
+        capped=logic.instant_capped(latency, _limits))))
 
 
 def on_will_answer_card(ease_tuple, reviewer, card):

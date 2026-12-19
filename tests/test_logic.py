@@ -24,6 +24,11 @@ class CountWords(unittest.TestCase):
     def test_counts_cloze_gap_as_a_word(self):
         self.assertEqual(logic.count_words("Article [...] Equality Before Law"), 5)
 
+    def test_words_to_first_gap(self):
+        q = "Simmon Commission was sent in the year [...], which was protest and police did lathi charge"
+        self.assertEqual(logic.words_to_gap(q), 8)
+        self.assertEqual(logic.words_to_gap("Cause of 3rd Battle of Panipat in 1761"), 8)  # no gap: whole question
+
 
 class Limits(unittest.TestCase):
     def test_reading_allowance_scales_with_words(self):
@@ -44,9 +49,16 @@ class Limits(unittest.TestCase):
         self.assertEqual(logic.max_allowed_ease(8.0, logic.limits_for(24, CFG), CFG), logic.GOOD)
 
     def test_instant_reveal_is_capped_at_hard(self):
-        lim = logic.limits_for(24, CFG)  # reading 4.8 s; 40% = 1.92 s
+        lim = logic.limits_for(24, CFG)  # no gap: cue = 24 words = 4.8 s; 40% = 1.92 s
         self.assertEqual(logic.max_allowed_ease(1.0, lim, CFG), logic.HARD)
         self.assertEqual(logic.max_allowed_ease(3.0, lim, CFG), logic.EASY)
+
+    def test_early_gap_fast_reveal_is_real_recall(self):
+        # The Simon Commission card: 23 words, gap after 8. Revealed at 1.8 s -> Easy, not capped.
+        lim = logic.limits_for(23, CFG, gap_words=8)  # instant threshold 0.4 * 8 * 0.2 = 0.64 s
+        self.assertFalse(logic.instant_capped(1.8, lim))
+        self.assertEqual(logic.max_allowed_ease(1.8, lim, CFG), logic.EASY)
+        self.assertEqual(logic.max_allowed_ease(0.5, lim, CFG), logic.HARD)
 
 
 class Blocking(unittest.TestCase):
