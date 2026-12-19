@@ -53,8 +53,12 @@ jobs:
   release:
     name: Create GitHub Release
     needs: build
-    # Only run release creation when pushing a version tag (e.g. v1.0.0)
-    if: startsWith(github.ref, 'refs/tags/')
+    # Publish a rolling "latest" release on pushes to main and versioned releases on v* tags (never on PRs)
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    # Serialize updates per ref so rapid pushes to main cannot race when moving the tag or overwriting the asset
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
 
     steps:
@@ -69,8 +73,46 @@ jobs:
           name: recall_raters.ankiaddon
           path: dist
 
-      # Step 3: Publish release to GitHub Releases with .ankiaddon asset
+      # Step 3a: Move the rolling "latest" tag to this commit and generate concise notes without shell interpolation
+      # The tag name "latest" intentionally does not match "v*", so force-pushing it will not re-trigger this workflow.
+      - name: Prepare Rolling Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          # Point the existing "latest" tag at HEAD so the GitHub Release target always matches the uploaded build
+          git tag -f latest HEAD
+          git push -f origin refs/tags/latest
+          short_sha="$(git rev-parse --short HEAD)"
+          full_sha="$(git rev-parse HEAD)"
+          subject="$(git log -1 --format=%s)"
+          # Write notes via file so commit messages containing quotes or Markdown cannot break workflow parsing
+          {
+            echo "Rolling build from \`main\` commit [\`${short_sha}\`](${REPO_URL}/commit/${full_sha})."
+            echo ""
+            echo "**Latest change:** ${subject}"
+          } > release_notes.md
+
+      # Step 3b: Create or update the rolling "latest" GitHub Release with the fresh .ankiaddon asset
+      - name: Update Rolling GitHub Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest
+          name: Latest (main)
+          body_path: release_notes.md
+          files: dist/recall_raters.ankiaddon
+          overwrite_files: true
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          generate_release_notes: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Step 3c: Publish versioned release to GitHub Releases with .ankiaddon asset
       - name: Release to GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
           files: dist/recall_raters.ankiaddon
@@ -84,6 +126,7 @@ jobs:
     name: Publish to AnkiWeb
     needs: build
     # Trigger AnkiWeb publication on version tag pushes or explicit manual workflow_dispatch invocation.
+    # Keep gated off main pushes until ANKIWEB_ADDON_ID is set, otherwise every commit would create a new listing.
     # Depends directly on 'build' so manual dispatches can publish without requiring a GitHub release tag.
     if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_ankiweb == true)
     runs-on: ubuntu-latest

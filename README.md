@@ -113,7 +113,7 @@ The compiled package will be saved in `dist/recall_raters.ankiaddon`, and `--ins
 ## 🤖 CI/CD Workflow
 
 The repository includes pre-configured GitHub Actions workflows:
-- **`build-release.yml`**: Automatically builds the `.ankiaddon` archive on every push, creates GitHub Releases on version tags (e.g. `v1.0.0`), and automatically publishes to **AnkiWeb**.
+- **`build-release.yml`**: Automatically builds the `.ankiaddon` archive on every push and PR, updates a rolling **`latest`** GitHub Release on every push to `main`, creates versioned GitHub Releases on `v*` tags (e.g. `v1.0.0`), and publishes to **AnkiWeb** on `v*` tags or manual dispatch.
   - **Required Secrets**:
     - `ANKIWEB_USERNAME`: Your AnkiWeb account username/email.
     - `ANKIWEB_PASSWORD`: Your AnkiWeb account password.
