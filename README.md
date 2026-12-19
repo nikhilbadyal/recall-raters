@@ -77,7 +77,12 @@ python3 -m unittest discover tests -v     # run unit tests for timing rules
 
 Pass `--no-kill` to skip closing Anki, or `--install-dir "/path/to/Anki2/addons21"` for a custom directory. Reinstalls preserve `meta.json` and `user_files/`.
 
-Pushes to `main` update the rolling `latest` pre-release; pushing a SemVer `v*` tag (e.g. `v1.2.0`) publishes a stable GitHub Release and updates the AnkiWeb listing via [GitHub Actions](https://github.com/nikhilbadyal/recall-raters/blob/main/.github/workflows/build-release.yml).
+Pushes to `main` update the rolling `latest` pre-release; pushing a SemVer `v*` tag (e.g. `v1.1.1`) publishes a stable GitHub Release and updates AnkiWeb listing `989007542` via [GitHub Actions](https://github.com/nikhilbadyal/recall-raters/blob/main/.github/workflows/build-release.yml).
+
+**Cutting a release:**
+1. Bump `"human_version"` (and `"mod"` via `date +%s`) in `src/recall_raters/manifest.json`.
+2. Commit and push to `main`: `git commit -am "chore: release vX.Y.Z" && git push origin main`.
+3. Tag and push: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`. CI updates AnkiWeb `989007542` and moves GitHub's **Latest** badge automatically.
 
 ---
 
