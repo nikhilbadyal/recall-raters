@@ -12,12 +12,10 @@ The clock runs from the moment the **question appears** until you **reveal the a
 reading time, every card gets a **reading allowance** (words on the question × `0.2 s`, ≈ 300 wpm for familiar
 cards) on top of a recall budget:
 
-| Rating | Allowed while recall latency ≤ | 8-word card | 24-word card |
-| :---: | :--- | :---: | :---: |
-| **Easy** | reading + 1.5 s | 3.1 s | 6.3 s |
-| **Good** | reading + 4 s | 5.6 s | 8.8 s |
-| **Hard** | reading + 8 s | 9.6 s | 12.8 s |
-| **Again** | anything slower | — | — |
+- **Easy**: reading + 1.5 s (8-word card: **3.1 s** · 24-word card: **6.3 s**)
+- **Good**: reading + 4 s (8-word card: **5.6 s** · 24-word card: **8.8 s**)
+- **Hard**: reading + 8 s (8-word card: **9.6 s** · 24-word card: **12.8 s**)
+- **Again**: anything slower
 
 **Instant reveal:** revealing faster than 40% of the time needed to read **up to the first cloze gap** means the
 cue wasn't read, so the answer was only *recognised* — the rating is capped at **Hard** and the badge says
@@ -43,7 +41,23 @@ only needs those first words read, so a fast reveal there counts as real recall.
 
 ## 📦 Installation Guide
 
-### Option 1: Direct Folder Installation (Manual)
+### Option 1: Install from AnkiWeb (Recommended)
+1. Open **Anki**.
+2. Go to **Tools** ➔ **Add-ons** ➔ **Get Add-ons…**
+3. Enter code **`989007542`** (from the [AnkiWeb listing](https://ankiweb.net/shared/info/989007542)) and click **OK**.
+4. Restart Anki.
+
+---
+
+### Option 2: Install via `.ankiaddon` Package
+1. Download the latest `recall_raters.ankiaddon` from [GitHub Releases](https://github.com/nikhilbadyal/recall-raters/releases/latest).
+2. In Anki, go to **Tools** ➔ **Add-ons**.
+3. Drag and drop the `recall_raters.ankiaddon` file into the Add-ons window (or click **Install from file...**).
+4. Restart Anki.
+
+---
+
+### Option 3: Direct Folder Installation (Manual)
 1. Open **Anki**.
 2. Go to **Tools** ➔ **Add-ons** (or press `Ctrl+Shift+A` / `Cmd+Shift+A`).
 3. Click **View Files** at the bottom right to open Anki's `addons21` directory.
@@ -55,14 +69,6 @@ only needs those first words read, so a fast reveal there counts as real recall.
    - `config.json`
    - `config.md`
 6. Restart Anki.
-
----
-
-### Option 2: Install via `.ankiaddon` Package
-1. Download the latest `recall_raters.ankiaddon` from [GitHub Releases](https://github.com/nikhilbadyal/recall-raters/releases/latest).
-2. In Anki, go to **Tools** ➔ **Add-ons**.
-3. Drag and drop the `recall_raters.ankiaddon` file into the Add-ons window (or click **Install from file...**).
-4. Restart Anki.
 
 ---
 
@@ -114,7 +120,7 @@ The compiled package will be saved in `dist/recall_raters.ankiaddon`, and `--ins
 ## 🤖 CI/CD Workflow
 
 The repository includes pre-configured GitHub Actions workflows:
-- **`build-release.yml`**: Automatically builds the `.ankiaddon` archive on every push and PR, updates a rolling **`latest`** GitHub Release on every push to `main`, creates versioned GitHub Releases on SemVer `v*` tags (e.g. `v1.1.0`), and publishes to **AnkiWeb** on `v*` tags or manual dispatch.
+- **`build-release.yml`**: Automatically builds the `.ankiaddon` archive on every push and PR, updates a rolling **`latest`** pre-release on every push to `main`, creates stable GitHub Releases on SemVer `v*` tags (e.g. `v1.1.0`), and publishes to **AnkiWeb** on `v*` tags or manual dispatch.
   - **Required Secrets**:
     - `ANKIWEB_USERNAME`: Your AnkiWeb account username/email.
     - `ANKIWEB_PASSWORD`: Your AnkiWeb account password.

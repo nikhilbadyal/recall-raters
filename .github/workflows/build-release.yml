@@ -104,8 +104,9 @@ jobs:
           files: dist/recall_raters.ankiaddon
           overwrite_files: true
           draft: false
-          prerelease: false
-          make_latest: "true"
+          # Keep the rolling build marked as a pre-release so GitHub's "Latest" badge stays on the newest v* release
+          prerelease: true
+          make_latest: "false"
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
