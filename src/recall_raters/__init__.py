@@ -236,7 +236,7 @@ def read_log():
 # ---- Settings dialog -----------------------------------------------------------------------------------------
 
 def show_config_dialog():
-    """Settings with decimal inputs, plus a calibration panel driven by the record-mode log."""
+    """Settings with decimal inputs, plus a calibration panel driven by the logged reviews."""
     from aqt.qt import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel,
                         QPushButton, QVBoxLayout)
     cfg = get_config()
@@ -268,7 +268,7 @@ def show_config_dialog():
     form.addRow(QLabel("Easy: recall within (after reading):"), easy)
     form.addRow(QLabel("Good: recall within (after reading):"), good)
     form.addRow(QLabel("Hard: recall within (after reading):"), hard)
-    form.addRow(QLabel("Instant-reveal cap (share of reading time):"), instant)
+    form.addRow(QLabel("Instant-reveal cap (share of cue read time):"), instant)
     layout.addLayout(form)
 
     records = read_log()

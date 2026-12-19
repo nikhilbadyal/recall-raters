@@ -31,7 +31,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      # Step 2: Set up Python 3.11 environment
+      # Step 2: Set up Python environment
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -165,11 +165,11 @@ jobs:
           password: ${{ secrets.ANKIWEB_PASSWORD }}
           # Support updating existing add-ons when an ID is stored, while omitting it on first publish to create a new entry
           addon-id: ${{ vars.ANKIWEB_ADDON_ID || secrets.ANKIWEB_ADDON_ID || '' }}
-          title: "Recall Raters - Timer-Based Ease Disabler"
+          title: "Recall Raters - Timed Ratings"
           tags: "timer rating fsrs ease speed review anti-cheat"
           support-page: "https://github.com/nikhilbadyal/recall-raters/issues"
-          # Require 2.1.20 minimum (when gui_hooks was added to Anki); '+' marks forward-compatibility with future releases
-          branches: "2.1.20-25.09.4+"
+          # Require 23.10+ (Qt6 era for QDialogButtonBox.StandardButton); '+' marks forward-compatibility with 26.x+
+          branches: "23.10.0-25.09.4+"
           addon-files: "dist/recall_raters.ankiaddon"
           description-file: "README.md"
 

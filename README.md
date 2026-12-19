@@ -1,4 +1,4 @@
-# ⏱️ Recall Raters - Anki Timer-Based Ease Disabler
+# ⏱️ Recall Raters - Timed Ratings for Anki
 
 Anki add-on designed to eliminate self-deception during flashcard reviews. **Recall Raters** dynamically disables rating buttons (**Easy**, **Good**, **Hard**, **Again**) in real-time as your review timer ticks and enforces backend time caps to prevent cheating via keyboard shortcuts.
 
@@ -50,6 +50,7 @@ only needs those first words read, so a fast reveal there counts as real recall.
 4. Create a new folder named `recall_raters`.
 5. Copy all files from `src/recall_raters/` into `addons21/recall_raters/`:
    - `__init__.py`
+   - `logic.py`
    - `manifest.json`
    - `config.json`
    - `config.md`
@@ -58,7 +59,7 @@ only needs those first words read, so a fast reveal there counts as real recall.
 ---
 
 ### Option 2: Install via `.ankiaddon` Package
-1. Download the latest `recall_raters.ankiaddon` from the [GitHub Releases](../../releases) tab.
+1. Download the latest `recall_raters.ankiaddon` from [GitHub Releases](https://github.com/nikhilbadyal/recall-raters/releases/latest).
 2. In Anki, go to **Tools** ➔ **Add-ons**.
 3. Drag and drop the `recall_raters.ankiaddon` file into the Add-ons window (or click **Install from file...**).
 4. Restart Anki.
@@ -90,7 +91,7 @@ To build the `.ankiaddon` package from source and optionally auto-install it to 
 
 ```bash
 # Clone the repository
-git clone https://github.com/nikhil/recall-raters.git
+git clone https://github.com/nikhilbadyal/recall-raters.git
 cd recall-raters
 
 # 1. Build the .ankiaddon package only
@@ -102,7 +103,7 @@ python3 scripts/build_addon.py --install
 # 3. Build & install without killing running Anki instance
 python3 scripts/build_addon.py --install --no-kill
 
-# 3. Build AND install to a custom target directory
+# 4. Build AND install to a custom target directory
 python3 scripts/build_addon.py --install-dir "/Users/nikhil/Library/Application Support/Anki2/addons21"
 ```
 
@@ -113,7 +114,7 @@ The compiled package will be saved in `dist/recall_raters.ankiaddon`, and `--ins
 ## 🤖 CI/CD Workflow
 
 The repository includes pre-configured GitHub Actions workflows:
-- **`build-release.yml`**: Automatically builds the `.ankiaddon` archive on every push and PR, updates a rolling **`latest`** GitHub Release on every push to `main`, creates versioned GitHub Releases on `v*` tags (e.g. `v1.0.0`), and publishes to **AnkiWeb** on `v*` tags or manual dispatch.
+- **`build-release.yml`**: Automatically builds the `.ankiaddon` archive on every push and PR, updates a rolling **`latest`** GitHub Release on every push to `main`, creates versioned GitHub Releases on SemVer `v*` tags (e.g. `v1.1.0`), and publishes to **AnkiWeb** on `v*` tags or manual dispatch.
   - **Required Secrets**:
     - `ANKIWEB_USERNAME`: Your AnkiWeb account username/email.
     - `ANKIWEB_PASSWORD`: Your AnkiWeb account password.
@@ -125,4 +126,4 @@ The repository includes pre-configured GitHub Actions workflows:
 
 ## 📄 License
 
-Distributed under the [MIT License](LICENSE).
+Distributed under the [MIT License](https://github.com/nikhilbadyal/recall-raters/blob/main/LICENSE).

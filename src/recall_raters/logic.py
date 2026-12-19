@@ -117,7 +117,7 @@ def is_blocked(pressed, allowed, mode):
 
 def suggest_recall_budgets(records):
     """
-    Suggest recall budgets from logged reviews (record mode). Uses only reviews he rated Hard or better,
+    Suggest recall budgets from logged reviews. Uses only reviews rated Hard or better,
     i.e. ones he actually recalled, and their recall time beyond the reading allowance:
     Easy = 25th percentile, Good = 60th, Hard = 90th. Returns None until there are 50+ usable reviews,
     because percentiles over a handful of cards would just encode noise.

@@ -153,6 +153,8 @@ def main():
     with zipfile.ZipFile(output_archive, "w", zipfile.ZIP_DEFLATED) as zipf:
         # Walk through all files in src_dir and write them into root of zip file
         for root, dirs, files in os.walk(src_dir):
+            # AnkiWeb rejects archives containing __pycache__, so prune cache directories in place
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
             for file in files:
                 # Exclude python cache files or hidden files
                 if file.endswith(".pyc") or file.startswith("."):
